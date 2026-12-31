@@ -7,12 +7,15 @@ description: "Tabular Q-learning explained from the Bellman equation to a workin
 math: true
 ---
 
-This is the first of a four-part series on the core deep reinforcement learning algorithms, written in the same format as the [bandit series]({% post_url 2026-12-31-bandits-part-1-classic-algorithms %}): the idea, the algorithm step by step, the code with its important lines explained, a hand-computed update, and who runs it in production.
+This is the first of a seven-part series on the core deep reinforcement learning algorithms, written in the same format as the [bandit series]({% post_url 2026-12-31-bandits-part-1-classic-algorithms %}): the idea, the algorithm step by step, the code with its important lines explained, a hand-computed update, and who runs it in production.
 
 1. **Q-learning** (this post): the tabular method that every value-based algorithm extends.
 2. [Deep Q-Networks]({% post_url 2026-12-31-deep-rl-part-2-dqn %}): Q-learning with a neural network, replay and a target network.
 3. [Actor-critic]({% post_url 2026-12-31-deep-rl-part-3-actor-critic %}): learning a policy and a value function together.
 4. [PPO]({% post_url 2026-12-31-deep-rl-part-4-ppo %}): the clipped policy gradient that became the industry default.
+5. [SAC and TD3]({% post_url 2026-12-31-deep-rl-part-5-sac-td3 %}): off-policy actor-critic for continuous control.
+6. [Offline RL]({% post_url 2026-12-31-deep-rl-part-6-offline-rl %}): CQL and IQL, learning from a fixed log.
+7. [Off-policy evaluation]({% post_url 2026-12-31-deep-rl-part-7-off-policy-evaluation %}): knowing a policy's value before deploying it.
 
 All code was run before being pasted here, and every number quoted comes from those runs.
 
