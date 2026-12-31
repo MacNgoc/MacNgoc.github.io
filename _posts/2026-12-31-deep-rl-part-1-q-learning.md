@@ -21,7 +21,7 @@ All code was run before being pasted here, and every number quoted comes from th
 
 ## 1. From bandits to sequences
 
-A bandit makes one decision and observes one reward. Reinforcement learning adds a **sequence**: the action you take now changes the state you will be in next, and rewards may arrive many steps after the action that earned them. A delivery fee set at creation affects whether a courier takes the order, which affects whether the price must be raised later, which affects the margin hours from now.
+A bandit makes one decision and observes one reward. Reinforcement learning adds a **sequence**: the action you take now changes the state you will be in next, and rewards may arrive many steps after the action that earned them. A discount offered at checkout affects whether the customer buys today, which affects what they expect next time, which affects the margin months from now.
 
 The formal object is a **Markov decision process**: states $$s$$, actions $$a$$, a transition distribution $$P(s' \mid s, a)$$, a reward $$r(s, a, s')$$, and a discount $$\gamma \in [0, 1)$$. The agent wants a policy $$\pi(a \mid s)$$ that maximises the expected **return**, the discounted sum of future rewards:
 

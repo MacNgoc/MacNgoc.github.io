@@ -11,7 +11,7 @@ Second post of the bandit series. [Part 1]({% post_url 2026-12-31-bandits-part-1
 
 ## 1. Why context
 
-A single "best arm for everyone" is rare. The best discount depends on the customer, the best headline on the reader, the best delivery fee on the distance and the hour. A classic bandit averages over all of that and converges to the arm that is best **on average**, which can be worse than any personalised rule.
+A single "best arm for everyone" is rare. The best discount depends on the customer, the best headline on the reader, the best ad on the page and the hour. A classic bandit averages over all of that and converges to the arm that is best **on average**, which can be worse than any personalised rule.
 
 A **contextual bandit** observes a feature vector $$x_t \in \mathbb{R}^d$$ before choosing. The protocol becomes:
 
@@ -29,9 +29,9 @@ Contextual bandits are a supervised learning problem with a hole in it. You woul
 
 ### A running example
 
-Suppose a platform sets a fee for a delivery when it is created. A rule-based system proposes a base fee. The bandit's job is to **adjust** it: a few arms such as "lower by 0.30", "keep", "raise by 0.50", "raise by 1.00". The context is what we know about the delivery at that moment: distance, basket size, time slot, day of week, how busy the area is, how many couriers are nearby. The reward arrives hours later: say, the margin on the delivery if a courier took it, minus a penalty if nobody did and it had to be rescued by a human.
+Suppose an online shop decides which discount to show at checkout. A rule-based system proposes a base offer. The bandit's job is to **adjust** it: a few arms such as "no discount", "5 %", "10 %", "15 %". The context is what we know about the visit at that moment: basket value, product categories, customer tenure, device, time of day, day of week, current stock levels. The reward arrives days later: say, the margin on the order once it is confirmed and not returned, and zero if the customer abandoned the basket.
 
-One decision per delivery, no sequence, a delayed scalar reward, a context, a handful of arms, and some arms forbidden in some situations (a fee can never go below a legal floor). This is a textbook contextual bandit, and it is the kind of problem where a bandit beats both a static rule and a full RL agent.
+One decision per checkout, no sequence, a delayed scalar reward, a context, a handful of arms, and some arms forbidden in some situations (a discount can never push a low-margin category below cost). This is a textbook contextual bandit, and it is the kind of problem where a bandit beats both a static rule and a full RL agent.
 
 ## 2. LinUCB
 
@@ -49,7 +49,7 @@ $$
 \mathbb{E}[r_t \mid x_t, a_t = a] = x_t^\top \theta_a^*, \qquad \theta_a^* \in \mathbb{R}^d \text{ unknown}
 $$
 
-Each arm has **its own** weight vector. This is the **disjoint** variant (Li et al. 2010). The weight on "distance" may be different for "lower by 0.30" and for "raise by 0.50", which is what we want: the effect of a price change depends on the situation.
+Each arm has **its own** weight vector. This is the **disjoint** variant (Li et al. 2010). The weight on "basket value" may be different for "5 %" and for "15 %", which is what we want: the effect of a discount depends on the situation.
 
 ### 2.3 The estimate: one ridge regression per arm
 
@@ -195,22 +195,22 @@ class LinUCB:
 - `np.einsum("kij,kj->ki", A_inv, self.b)` is $$\hat{\theta}_a = A_a^{-1} b_a$$ for every arm in one call. Read the subscripts as "for each k, multiply matrix ij by vector j, giving vector i".
 - `np.einsum("i,kij,j->k", x, A_inv, x)` is $$x^\top A_a^{-1} x$$ for every arm, the squared width of the confidence interval. Its square root is the bonus. This is the line that distinguishes LinUCB from plain regression.
 - `pred + self.alpha * bonus` is the optimistic score. With `alpha=0` the class degrades to greedy ridge regression, which is a useful sanity check.
-- The `allowed` mask adds $$-\infty$$ to forbidden arms before the argmax. This is how business constraints (a price floor, an out-of-stock item, a legal rule) enter the bandit without touching the model.
+- The `allowed` mask adds $$-\infty$$ to forbidden arms before the argmax. This is how business constraints (a margin floor, an out-of-stock item, a legal rule) enter the bandit without touching the model.
 - `self.A[k] += np.outer(x, x)` and `self.b[k] += reward * x` are the entire update, and they touch only the arm that was played.
 
 Two things the snippet leaves out on purpose, both of which matter in production: random tie-breaking in `select`, and doing the sums in float64 even if the contexts are stored in float32 (the sums grow large and float32 loses precision after a few hundred thousand updates).
 
 ### 2.9 Hybrid LinUCB: sharing weights across arms
 
-The disjoint model treats "raise by 0.50" and "raise by 0.60" as unrelated. Nothing learned about one transfers to the other, so each new arm starts from zero. **Hybrid LinUCB** (same paper) adds a second feature vector $$z_{t,a}$$ that depends on both the context and the arm, with weights $$\beta^*$$ **shared** by all arms:
+The disjoint model treats "10 %" and "12 %" as unrelated. Nothing learned about one transfers to the other, so each new arm starts from zero. **Hybrid LinUCB** (same paper) adds a second feature vector $$z_{t,a}$$ that depends on both the context and the arm, with weights $$\beta^*$$ **shared** by all arms:
 
 $$
 \mathbb{E}[r_t \mid x_t, a] = z_{t,a}^\top \beta^* + x_t^\top \theta_a^*
 $$
 
-Typical $$z_{t,a}$$: the arm's numeric value (the amount of the price change) multiplied by a few context features, or the outer product of an arm embedding with the context. Information now flows between arms through $$\beta$$. The algorithm keeps the same shape, with an extra pair of shared sums $$(A_0, b_0)$$ and some cross terms in the confidence bound; the original paper spells it out in a dozen lines.
+Typical $$z_{t,a}$$: the arm's numeric value (the size of the discount) multiplied by a few context features, or the outer product of an arm embedding with the context. Information now flows between arms through $$\beta$$. The algorithm keeps the same shape, with an extra pair of shared sums $$(A_0, b_0)$$ and some cross terms in the confidence bound; the original paper spells it out in a dozen lines.
 
-**Use the hybrid variant when** arms have a natural structure (ordered prices, products with attributes, articles with topics) and especially when new arms are added over time and should start from what their neighbours learned. **Stay disjoint when** arms are few and genuinely different, because the hybrid variant is harder to debug and its gains are small there.
+**Use the hybrid variant when** arms have a natural structure (ordered discounts, products with attributes, articles with topics) and especially when new arms are added over time and should start from what their neighbours learned. **Stay disjoint when** arms are few and genuinely different, because the hybrid variant is harder to debug and its gains are small there.
 
 ## 3. Linear Thompson sampling
 
@@ -345,7 +345,7 @@ You usually have logs from the rule-based system that the bandit replaces. Becau
 
 Two traps.
 
-- **Selection bias.** The old policy chose arms by a rule. If it only ever lowered the price on easy deliveries, the data for "lower" contains only easy deliveries, and the regression for that arm has never seen a hard one. The bandit will confidently extrapolate. Warm-start the arms the old policy used broadly, start the others cold, and keep $$\alpha > 0$$ so the extrapolation gets tested.
+- **Selection bias.** The old policy chose arms by a rule. If it only ever discounted large baskets, the data for "15 %" contains only large baskets, and the regression for that arm has never seen a small one. The bandit will confidently extrapolate. Warm-start the arms the old policy used broadly, start the others cold, and keep $$\alpha > 0$$ so the extrapolation gets tested.
 - **Reward centring.** If rewards have a large constant component (a margin of around 5 with variation of 1), the ridge penalty pulls the intercept toward zero and the bonus of a cold arm compares against a shifted scale. Subtract a baseline reward before updating, or add a constant feature and exclude it from the penalty.
 
 A clean warm start is the difference between a bandit that is useful on day one and a bandit that spends a month rediscovering the obvious.

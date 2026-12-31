@@ -27,7 +27,7 @@ A bandit in production is a loop with four steps and one log.
                                           bandit.update(x, a, r)
 ```
 
-The log is the asset. The model state can be rebuilt from it in seconds, as we saw in part 2; the reverse is impossible. Every row must contain the context **as the bandit saw it**, the arm, the **propensity** (the probability with which the arm was chosen, see section 2), and a key to join the outcome later. Teams that log only the final price and not the features that produced it have thrown away their ability to evaluate anything offline.
+The log is the asset. The model state can be rebuilt from it in seconds, as we saw in part 2; the reverse is impossible. Every row must contain the context **as the bandit saw it**, the arm, the **propensity** (the probability with which the arm was chosen, see section 2), and a key to join the outcome later. Teams that log only the final decision and not the features that produced it have thrown away their ability to evaluate anything offline.
 
 ## 2. Offline evaluation
 
@@ -71,7 +71,7 @@ def replay_evaluate(policy_factory, logged, n_arms, dim):
 
 Three rows match; their rewards are 1, 1, 0; the replay estimate of the candidate's value is $$2/3$$. The logging policy itself averaged $$3/6 = 0.5$$ over the same rows. Three rows is of course nothing, and that is the honest shape of the method: with $$K$$ arms you keep roughly $$1/K$$ of your log, so a replay on a month of data evaluates the candidate on about a month divided by $$K$$.
 
-Replay is **unbiased only if the logging policy was uniformly random**. If the logs come from a rule-based system that always lowered prices on easy deliveries, the rows where a candidate "lower" matches are all easy deliveries, and the estimate is wildly optimistic. On our synthetic benchmark with uniform logging, replay rated LinUCB at a mean reward of about 0.35 against 0.00 for the random logging policy, and the three values of $$\alpha$$ came out within 0.004 of each other. That last number is the honest finding: on 4,000 matched rows, offline replay **cannot distinguish** $$\alpha = 0$$ from $$\alpha = 2$$. It tells you the bandit beats random, not which bandit to ship.
+Replay is **unbiased only if the logging policy was uniformly random**. If the logs come from a rule-based system that only ever discounted large baskets, the rows where a candidate "15 %" matches are all large baskets, and the estimate is wildly optimistic. On our synthetic benchmark with uniform logging, replay rated LinUCB at a mean reward of about 0.35 against 0.00 for the random logging policy, and the three values of $$\alpha$$ came out within 0.004 of each other. That last number is the honest finding: on 4,000 matched rows, offline replay **cannot distinguish** $$\alpha = 0$$ from $$\alpha = 2$$. It tells you the bandit beats random, not which bandit to ship.
 
 ### 2.2 Inverse propensity scoring
 
@@ -118,13 +118,13 @@ Three refinements you will need:
 
 ### 2.3 What offline evaluation can and cannot tell you
 
-It **can** rank candidates that are close to the logging policy, catch bugs (a policy that scores below random is broken), and estimate the order of magnitude of a gain. It **cannot** reliably evaluate a policy that takes actions the logger almost never took, and it cannot see effects that the logged reward does not capture: cannibalisation, long-term user behaviour, courier fatigue. For those you need a live experiment.
+It **can** rank candidates that are close to the logging policy, catch bugs (a policy that scores below random is broken), and estimate the order of magnitude of a gain. It **cannot** reliably evaluate a policy that takes actions the logger almost never took, and it cannot see effects that the logged reward does not capture: cannibalisation, long-term user behaviour, customers learning to wait for the discount. For those you need a live experiment.
 
 The live experiment design that works: **the bandit is one arm of an A/B test**. Control traffic gets the old rule, treatment traffic gets the bandit, and you compare on the business metric, not on the bandit's own reward. The bandit's internal regret curves are diagnostics; the A/B test is the verdict.
 
 ## 3. The world changes: non-stationarity
 
-The ridge sums in LinUCB remember everything forever. If the relationship between context and reward drifts (season, a competitor's move, a change in the courier pool), the bandit keeps averaging the old world with the new and reacts slowly. Two standard fixes.
+The ridge sums in LinUCB remember everything forever. If the relationship between context and reward drifts (season, a competitor's move, a change in the catalogue), the bandit keeps averaging the old world with the new and reacts slowly. Two standard fixes.
 
 **Discounting.** Multiply the sums by $$\gamma < 1$$ before each update, so an observation from $$n$$ rounds ago weighs $$\gamma^n$$. The effective memory is about $$1 / (1 - \gamma)$$ rounds.
 
@@ -169,7 +169,7 @@ On a synthetic test where the arms' true weights were swapped halfway through 6,
 
 ## 4. Rewards arrive late and in batches
 
-In the simulations the reward came back before the next decision. In the delivery example it comes back hours later, and in the meantime the bandit has made thousands of other decisions with stale sums. Two consequences.
+In the simulations the reward came back before the next decision. In the discount example it comes back days later, and in the meantime the bandit has made thousands of other decisions with stale sums. Two consequences.
 
 **You need a pending store.** The decision and the context must be kept until the outcome arrives.
 
@@ -218,7 +218,7 @@ The series has focused on one arm per round with a scalar reward. Several common
 
 **Best-arm identification.** You do not care about regret during the experiment, only about naming the right arm at the end, with a confidence guarantee. Clinical trials, choosing a model architecture, picking a supplier. **Successive halving** and **Hyperband** are best-arm identification applied to hyperparameter search.
 
-**Many-armed and infinite-armed bandits.** When arms are continuous (a price anywhere between 4 and 15) rather than a discrete set, discretise onto a grid and use a hybrid or kernel model so neighbouring prices share information. **Gaussian process bandits** (GP-UCB) are the principled version and are the same thing as Bayesian optimisation.
+**Many-armed and infinite-armed bandits.** When arms are continuous (a discount anywhere between 0 and 30 %) rather than a discrete set, discretise onto a grid and use a hybrid or kernel model so neighbouring values share information. **Gaussian process bandits** (GP-UCB) are the principled version and are the same thing as Bayesian optimisation.
 
 **Bandits with side observations.** You sometimes see the reward of arms you did not play (a competitor's public price). Graph-structured feedback models exploit this.
 
