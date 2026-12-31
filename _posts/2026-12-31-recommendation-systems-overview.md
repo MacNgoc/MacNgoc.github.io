@@ -784,6 +784,8 @@ Treat a user session, a basket or a playlist as a **sentence** and the items as 
 
 ## 11. Two-tower retrieval
 
+*Deep dive, with code and an experiment: [Two-tower models]({% post_url 2026-12-31-two-tower-models %}).*
+
 ### The idea
 
 Matrix factorisation with neural networks instead of lookup tables. A **user tower** maps everything known about the user and the context to a vector. An **item tower** maps everything known about the item to a vector of the same size. The score is their dot product. Because the two sides only meet at the end, all item vectors can be computed offline and indexed, and retrieval is a nearest neighbour search. It is the standard candidate generator of large systems.
@@ -848,6 +850,8 @@ Exact search over 100 million vectors is too slow. ANN indexes trade a little re
 
 ## 12. Sequential models: GRU4Rec, SASRec, BERT4Rec
 
+*Deep dive, with code and an experiment: [Sequential recommendation]({% post_url 2026-12-31-sequential-recommendation-models %}).*
+
 ### The idea
 
 Matrix factorisation sees a user as a bag of items. But order carries information: someone who just bought a phone wants a case, not another phone. Sequential recommenders model the history as an ordered sequence and predict the **next item**, the same way a language model predicts the next word.
@@ -899,6 +903,7 @@ GRU4Rec follows the same steps with a GRU in step 3. BERT4Rec masks random posit
 - **Alibaba**: the Behaviour Sequence Transformer (BST, 2019) in Taobao ranking; BERT4Rec also comes from Alibaba researchers.
 - **Pinterest**: PinnerFormer (2022) for long-term user embeddings and TransAct (2023) for real-time action sequences in the home feed ranker.
 - **Gravity R&D**, a recommendation vendor, is where GRU4Rec was created (Hidasi et al.).
+- **Amazon**: the hierarchical recurrent network (HRNN) behind Amazon Personalize (Ma et al., KDD 2020), since joined by transformer-based recipes.
 - Sequence encoders are now a standard block inside the ranking models of most large platforms, including those of section 9.
 
 ## 13. Graph-based methods
