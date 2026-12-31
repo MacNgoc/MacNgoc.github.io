@@ -57,6 +57,20 @@ def replay_evaluate(policy_factory, logged, n_arms, dim):
 - `policy.update(x, k_logged, r)` inside the match branch means the policy **learns during the replay**, exactly as it would live. This evaluates the learning algorithm, not a frozen model.
 - `matched` is the effective sample size. With $$K$$ arms logged uniformly you keep about $$1/K$$ of the data. With 20,000 logged rows and 5 arms we matched about 4,000.
 
+
+**A small example.** Six logged rows, two arms logged uniformly at random, and a candidate policy that is a fixed rule "play arm 1 when the first feature is positive":
+
+| Row | Context $$x$$ | Logged arm | Reward | Candidate's arm | Match | Counted |
+|---|---|---|---|---|---|---|
+| 1 | (0.8, 0.1) | 1 | 1 | 1 | yes | 1 |
+| 2 | (-0.5, 0.3) | 1 | 0 | 0 | no | skipped |
+| 3 | (0.2, -0.9) | 0 | 0 | 1 | no | skipped |
+| 4 | (-0.7, 0.4) | 0 | 1 | 0 | yes | 1 |
+| 5 | (0.6, 0.6) | 1 | 0 | 1 | yes | 0 |
+| 6 | (-0.1, 0.9) | 1 | 1 | 0 | no | skipped |
+
+Three rows match; their rewards are 1, 1, 0; the replay estimate of the candidate's value is $$2/3$$. The logging policy itself averaged $$3/6 = 0.5$$ over the same rows. Three rows is of course nothing, and that is the honest shape of the method: with $$K$$ arms you keep roughly $$1/K$$ of your log, so a replay on a month of data evaluates the candidate on about a month divided by $$K$$.
+
 Replay is **unbiased only if the logging policy was uniformly random**. If the logs come from a rule-based system that always lowered prices on easy deliveries, the rows where a candidate "lower" matches are all easy deliveries, and the estimate is wildly optimistic. On our synthetic benchmark with uniform logging, replay rated LinUCB at a mean reward of about 0.35 against 0.00 for the random logging policy, and the three values of $$\alpha$$ came out within 0.004 of each other. That last number is the honest finding: on 4,000 matched rows, offline replay **cannot distinguish** $$\alpha = 0$$ from $$\alpha = 2$$. It tells you the bandit beats random, not which bandit to ship.
 
 ### 2.2 Inverse propensity scoring
@@ -83,6 +97,18 @@ def ips_value(policy_actions, logged_actions, logged_rewards, logging_probs, cli
 - `(policy_actions == logged_actions) / logging_probs`: rows where the policies disagree get weight 0, rows where they agree get weight $$1/p_i$$. A row the logger almost never produced but the candidate wants counts for a lot.
 - `np.minimum(w, clip)` is the practical compromise. A propensity of 0.001 gives a weight of 1,000 on one row, and the variance of the estimate explodes. Clipping introduces a small bias and removes most of the variance. Always report the clip level and the fraction of weight that was clipped.
 - On the benchmark, IPS estimated the oracle greedy policy at 0.362 against a true value of 0.351. Close, with uniform logging and 20,000 rows. With a skewed logger and 2,000 rows it would not be.
+
+
+**A small example.** Four logged rows, two arms, a logging policy that favoured arm 0 with probability 0.75 for some contexts and 0.5 for others, and a candidate policy to evaluate:
+
+| Row | Logged arm | Propensity $$p$$ | Reward | Candidate's arm | Weight $$w$$ | $$w \cdot r$$ |
+|---|---|---|---|---|---|---|
+| 1 | 0 | 0.50 | 1 | 0 | $$1 / 0.5 = 2$$ | 2 |
+| 2 | 1 | 0.25 | 0 | 1 | $$1 / 0.25 = 4$$ | 0 |
+| 3 | 0 | 0.25 | 1 | 1 | 0 | 0 |
+| 4 | 0 | 0.50 | 1 | 0 | $$1 / 0.5 = 2$$ | 2 |
+
+IPS value: $$(2 + 0 + 0 + 2) / 4 = 1.0$$. That is **above the maximum possible reward of 1**, which cannot be right as an estimate of mean reward; it is the variance of IPS showing itself on four rows. Row 2 carries a weight of 4 because the logger rarely played arm 1 there, and row 3 contributes nothing because the policies disagree. The self-normalised version divides by the sum of weights instead of $$n$$: $$(2 + 0 + 0 + 2) / (2 + 4 + 0 + 2) = 0.5$$, a plausible number. The lesson generalises: plain IPS is unbiased but noisy, SNIPS trades a little bias for a lot less noise, and on any real dataset you report both with confidence intervals.
 
 Three refinements you will need:
 
@@ -125,6 +151,15 @@ class DiscountedLinUCB(LinUCB):
 - `self.gamma * self.A[k]` shrinks the accumulated information, which **re-inflates the bonus**: an arm that was well known a month ago becomes uncertain again if it has not been played since. Forgetting and re-exploration are the same mechanism.
 - `+ (1 - self.gamma) * self.lam * np.eye(self.dim)` keeps the ridge term at $$\lambda I$$ in steady state instead of letting it decay to zero, which would eventually make $$A_a$$ singular on an arm that is no longer played.
 - Only the played arm is updated here, which means arms that are never played **never forget**. The discounted UCB literature discounts all arms every round; which one you want depends on whether you believe an unplayed arm's value drifts too. Usually it does.
+
+
+**A small example.** Take $$A_0 = \begin{pmatrix} 3 & 3 \\ 3 & 6 \end{pmatrix}$$ from the LinUCB example in part 2 (two observations on top of $$\lambda = 1$$), and apply one discount step with $$\gamma = 0.9$$ before the next observation:
+
+$$
+A_0 \leftarrow 0.9 \begin{pmatrix} 3 & 3 \\ 3 & 6 \end{pmatrix} + 0.1 \begin{pmatrix} 1 & 0 \\ 0 & 1 \end{pmatrix} = \begin{pmatrix} 2.8 & 2.7 \\ 2.7 & 5.5 \end{pmatrix}
+$$
+
+The matrix shrank toward $$I$$, so $$A_0^{-1}$$ grew and the bonus $$\sqrt{x^\top A_0^{-1} x}$$ at any context went up. After about $$1 / (1 - 0.9) = 10$$ unplayed rounds the two old observations count for $$0.9^{10} \approx 0.35$$ of their original weight. The same $$\gamma$$ applied to $$b_0$$ shrinks the evidence about the **direction** of $$\theta_0$$ at the same rate, so the estimate stays consistent: less evidence, wider interval, more exploration.
 
 On a synthetic test where the arms' true weights were swapped halfway through 6,000 rounds, plain LinUCB accumulated a regret of 691 against 234 for the discounted version with $$\gamma = 0.995$$, three times less. Before the swap they were identical.
 

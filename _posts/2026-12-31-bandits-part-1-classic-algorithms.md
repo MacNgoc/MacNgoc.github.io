@@ -134,6 +134,23 @@ class EpsilonGreedy:
 - `self.means[k] += (reward - self.means[k]) / self.counts[k]` is the **incremental mean**. It is algebraically identical to recomputing the average from scratch, but needs no history. This update, "move the estimate toward the new observation by a step of $$1/n$$", is the seed of every temporal-difference method in RL. Replace $$1/n$$ with a constant step size and you get a mean that forgets, which is what you want when the world drifts.
 - `np.argmax(self.means)` breaks ties by picking the first arm. With means initialised at zero and a reward that is sometimes zero, this biases early play toward low-index arms. Harmless here, but in production you want random tie-breaking.
 
+
+**Step by step.**
+
+- *Initialise*: for every arm, $$N_a = 0$$ and $$\hat{\mu}_a = 0$$.
+- *Each round*: draw $$u \sim \text{Uniform}(0, 1)$$. If $$u < \epsilon$$, play a uniformly random arm; otherwise play $$\arg\max_a \hat{\mu}_a$$.
+- *Update* (only the arm played): $$N_a \leftarrow N_a + 1$$, then $$\hat{\mu}_a \leftarrow \hat{\mu}_a + (r - \hat{\mu}_a) / N_a$$.
+
+**A small example.** One arm is pulled three times and pays 1, 0, 1. The incremental mean does this:
+
+| Pull $$n$$ | Reward $$r$$ | $$(r - \hat{\mu}) / n$$ | New $$\hat{\mu}$$ |
+|---|---|---|---|
+| 1 | 1 | $$(1 - 0) / 1 = 1$$ | 1.000 |
+| 2 | 0 | $$(0 - 1) / 2 = -0.5$$ | 0.500 |
+| 3 | 1 | $$(1 - 0.5) / 3 = 0.167$$ | 0.667 |
+
+After three pulls the estimate is $$2/3$$, exactly the plain average, without ever storing the three rewards. Now suppose a second arm has $$\hat{\mu} = 0.7$$ from 100 pulls and $$\epsilon = 0.1$$. At the next round there is a 90 percent chance the second arm is played (it has the higher mean), and a 10 percent chance a random arm is drawn, which means a 5 percent chance of playing the first one. That 5 percent never changes, even after a million rounds: the algorithm cannot tell that it already knows enough.
+
 **Knob.** $$\epsilon$$. Fixed $$\epsilon$$ gives linear regret, because you keep exploring at rate $$\epsilon$$ forever, even when you already know the answer. A decaying schedule, for example $$\epsilon_t = \min(1, cK / (d^2 t))$$, recovers logarithmic regret in theory but adds two constants to tune.
 
 | Pros | Cons |
@@ -182,6 +199,24 @@ class UCB1:
 - The `untried` block plays every arm once before anything else. Mathematically the bonus is infinite for $$N_a = 0$$; this just avoids dividing by zero.
 - `bonus = np.sqrt(self.c * np.log(self.t) / self.counts)` is the whole algorithm. Note that it is **deterministic**: given the same history, UCB1 always makes the same choice. That is a feature for debugging and a problem when many decisions are made in a batch before any update, since every decision in the batch will pick the same arm. Part 3 comes back to this.
 - `self.means + bonus` is the optimistic estimate. The arm that wins is either good or uncertain, never both bad and well known.
+
+
+**Step by step.**
+
+- *Initialise*: play each arm once. Set $$t = K$$, $$N_a = 1$$, $$\hat{\mu}_a$$ = that first reward.
+- *Each round*: $$t \leftarrow t + 1$$. For each arm compute $$\text{UCB}_a = \hat{\mu}_a + \sqrt{c \ln t / N_a}$$. Play $$\arg\max_a \text{UCB}_a$$.
+- *Update* (only the arm played): $$N_a \leftarrow N_a + 1$$, $$\hat{\mu}_a \leftarrow \hat{\mu}_a + (r - \hat{\mu}_a) / N_a$$. The bonus of every arm changes at the next round because $$t$$ moved, but only the played arm's $$N_a$$ and mean move.
+
+**A small example.** Three arms, $$c = 2$$. The three initial pulls return 1, 0, 0. At $$t = 4$$ every arm has been pulled once, so every bonus is $$\sqrt{2 \ln 4 / 1} = 1.665$$:
+
+| $$t$$ | $$\hat{\mu}$$ | $$N$$ | Bonus | UCB | Play |
+|---|---|---|---|---|---|
+| 4 | (1.00, 0, 0) | (1, 1, 1) | (1.665, 1.665, 1.665) | (2.665, 1.665, 1.665) | arm 0 |
+| 5 | (0.50, 0, 0) | (2, 1, 1) | (1.269, 1.794, 1.794) | (1.769, 1.794, 1.794) | arm 1 |
+
+At $$t = 4$$ arm 0 wins on its mean. It pays 0, its mean drops to 0.5 and its bonus shrinks because $$N_0$$ went from 1 to 2, while the bonuses of arms 1 and 2 grew slightly because $$\ln t$$ grew. Their UCB (1.794) now beats arm 0's (1.769) by a hair, so arm 1 gets a second chance even though its only observed reward was 0. That is the mechanism: a neglected arm's bound rises slowly with $$\ln t$$ until it is retried.
+
+Push the example further: if arm 0 is played and pays 1 on every round until $$t = 11$$, its mean is 0.857 with $$N_0 = 7$$ and its bonus has fallen to 0.828, UCB 1.685. Arms 1 and 2, still at one pull each, have a bonus of $$\sqrt{2 \ln 11} = 2.19$$ and UCB 2.19. They win. UCB1 insists on a second look at an arm that returned 0 once, even against an arm that is 6 for 7. With $$c = 0.5$$ their bonus would be 1.095, UCB 1.095, and arm 0 at 1.271 would keep playing. That is what the table of $$c$$ values below measures at scale.
 
 **Knob.** $$c$$, the width of the confidence interval. The theoretical $$c = 2$$ assumes rewards spread over the whole $$[0, 1]$$ interval. Bernoulli rewards with means around 0.2 have a variance of about 0.16, far less than the worst case of 0.25, so the theoretical bonus is too wide and the algorithm over-explores. On our test problem:
 
@@ -234,6 +269,23 @@ class ThompsonBernoulli:
 - `np.ones(n_arms)` for both parameters is a $$\text{Beta}(1, 1)$$ prior, which is uniform on $$[0, 1]$$. If you know click rates are around 2 percent, start with $$\text{Beta}(2, 98)$$ and the algorithm skips weeks of learning. Priors are the cheapest form of warm start.
 - `self.rng.beta(self.alpha, self.beta)` is the only place randomness enters, and it is exactly the right amount: an arm is played with probability equal to the posterior probability that it is the best. This property, called **probability matching**, is why Thompson sampling handles batched decisions gracefully. A batch of 1,000 decisions will spread across arms in proportion to how likely each one is to be best.
 - The `update` is literally counting successes and failures. State is two numbers per arm. You can store it in a config file.
+
+
+**Step by step.**
+
+- *Initialise*: for every arm, $$\alpha_a = 1$$, $$\beta_a = 1$$ (uniform prior).
+- *Each round*: for every arm draw $$\tilde{\mu}_a \sim \text{Beta}(\alpha_a, \beta_a)$$. Play $$\arg\max_a \tilde{\mu}_a$$.
+- *Update* (only the arm played): if $$r = 1$$ then $$\alpha_a \leftarrow \alpha_a + 1$$, else $$\beta_a \leftarrow \beta_a + 1$$.
+
+**A small example.** Two arms. Arm A has been played twice and paid both times, so it is at $$\text{Beta}(3, 1)$$, posterior mean 0.75. Arm B has been played once and paid nothing, $$\text{Beta}(1, 2)$$, posterior mean 0.33. A greedy rule would never touch B again. Thompson sampling draws one value from each posterior and plays the larger:
+
+| Draw | $$\tilde{\mu}_A$$ | $$\tilde{\mu}_B$$ | Play |
+|---|---|---|---|
+| 1 | 0.844 | 0.657 | A |
+| 2 | 0.351 | 0.032 | A |
+| 3 | 0.812 | 0.462 | A |
+
+Three draws, three times A. But B's posterior is wide (one observation), so its sample sometimes lands above A's. Averaging over many draws, B is chosen in **10 percent** of rounds. That 10 percent is exactly the posterior probability that B is actually the better arm given three observations. Nobody set it; it falls out of the two Beta distributions. If B is played and pays 1, it moves to $$\text{Beta}(2, 2)$$, mean 0.5, and its share rises; if it pays 0 again, $$\text{Beta}(1, 3)$$, mean 0.25, and its share drops to a few percent. Exploration decays on its own, arm by arm, at the rate the evidence justifies.
 
 **Knob.** None, apart from the prior. That is its main practical advantage.
 
@@ -303,6 +355,22 @@ w_{a_t} \leftarrow w_{a_t} \exp\!\left( \frac{\eta \, r_t}{p_{a_t}} \right)
 $$
 
 Dividing by $$p_{a_t}$$ makes the estimate unbiased for all arms even though only one was observed. The same trick, inverse propensity weighting, is the foundation of offline evaluation in part 3. EXP3 guarantees $$O(\sqrt{T K \ln K})$$ regret against **any** sequence of rewards, at the price of being much worse than UCB or Thompson when the world is actually stochastic.
+
+
+**Step by step** (with exploration rate $$\gamma$$ and learning rate $$\eta$$).
+
+- *Initialise*: $$w_a = 1$$ for every arm.
+- *Each round*: compute $$p_a = (1 - \gamma) \, w_a / \sum_b w_b + \gamma / K$$. Draw $$a_t \sim p$$. Observe $$r_t$$.
+- *Update* (only the arm played): $$\hat{r} = r_t / p_{a_t}$$, then $$w_{a_t} \leftarrow w_{a_t} \exp(\eta \hat{r})$$.
+
+**A small example.** Two arms, $$\gamma = 0.1$$, $$\eta = 0.1$$. Both weights start at 1, so $$p = (0.5, 0.5)$$.
+
+| Round | $$p$$ before | Play | $$r$$ | $$\hat{r} = r / p_a$$ | $$w$$ after | $$p$$ after |
+|---|---|---|---|---|---|---|
+| 1 | (0.500, 0.500) | arm 0 | 1.0 | $$1 / 0.5 = 2.0$$ | (1.221, 1.000) | (0.545, 0.455) |
+| 2 | (0.545, 0.455) | arm 1 | 0.5 | $$0.5 / 0.455 = 1.10$$ | (1.221, 1.116) | (0.520, 0.480) |
+
+Round 2 is the point. Arm 1 earned half as much as arm 0 did in round 1, but it was less likely to be played (0.455 against 0.5), so its reward is inflated to 1.10 rather than 0.5. Over many rounds that inflation exactly compensates for the rounds where arm 1 was not played, and the expected estimate for every arm equals its true cumulative reward. The $$\gamma / K$$ floor keeps every $$p_a$$ above 5 percent, so no $$\hat{r}$$ can blow up beyond $$1 / 0.05 = 20$$.
 
 **Use EXP3 when** you genuinely face an adaptive opponent: adversarial routing, some auction settings, security games. If you are not sure the world is adversarial, it is not, and you should use Thompson sampling.
 

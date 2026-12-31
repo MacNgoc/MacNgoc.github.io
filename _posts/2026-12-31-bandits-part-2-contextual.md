@@ -122,7 +122,40 @@ Inputs: arms $$\mathcal{A}$$, dimension $$d$$, $$\alpha$$, $$\lambda$$.
 
 Arms not played do not change. **Where is the learning?** There is no training phase. What is learned are the sums $$A_a$$ and $$b_a$$; the weights $$\hat{\theta}_a$$ are not stored as a parameter that is nudged, they are **recomputed** from the sums whenever those change.
 
-### 2.7 The code
+
+### 2.7 A worked example by hand
+
+Two arms, $$d = 2$$, $$\lambda = 1$$, $$\alpha = 1$$. Both arms start at $$A_a = I_2$$, $$b_a = 0$$.
+
+**Round 1.** Context $$x = (1, 2)^\top$$. Both arms have prediction 0 and bonus $$\|x\| / \sqrt{\lambda} = \sqrt{5} = 2.236$$; they tie, say arm 0 is played and the reward is $$r = 1$$. Update arm 0 only:
+
+$$
+x x^\top = \begin{pmatrix} 1 & 2 \\ 2 & 4 \end{pmatrix}, \qquad
+A_0 = \begin{pmatrix} 1 & 0 \\ 0 & 1 \end{pmatrix} + \begin{pmatrix} 1 & 2 \\ 2 & 4 \end{pmatrix} = \begin{pmatrix} 2 & 2 \\ 2 & 5 \end{pmatrix}, \qquad
+b_0 = 1 \cdot (1, 2)^\top = (1, 2)^\top
+$$
+
+Invert (for a $$2 \times 2$$ matrix, swap the diagonal, negate the off-diagonal, divide by the determinant $$2 \cdot 5 - 2 \cdot 2 = 6$$):
+
+$$
+A_0^{-1} = \frac{1}{6} \begin{pmatrix} 5 & -2 \\ -2 & 2 \end{pmatrix} = \begin{pmatrix} 0.833 & -0.333 \\ -0.333 & 0.333 \end{pmatrix}, \qquad
+\hat{\theta}_0 = A_0^{-1} b_0 = (0.167, 0.333)^\top
+$$
+
+Sanity check: $$x^\top \hat{\theta}_0 = 0.167 + 0.667 = 0.833$$, not 1. The ridge penalty pulled the fit toward zero, as it should with one observation.
+
+**Round 2.** New context $$x' = (1, 1)^\top$$. Score both arms.
+
+| Arm | Prediction $$x'^\top \hat{\theta}_a$$ | $$x'^\top A_a^{-1} x'$$ | Bonus | Score |
+|---|---|---|---|---|
+| 0 | $$0.167 + 0.333 = 0.500$$ | $$0.833 - 0.333 - 0.333 + 0.333 = 0.500$$ | $$\sqrt{0.5} = 0.707$$ | 1.207 |
+| 1 | 0 | $$x'^\top I x' = 2$$ | $$\sqrt{2} = 1.414$$ | 1.414 |
+
+Arm 1 wins **despite predicting zero**, because it has never been tried and its bonus is twice arm 0's. With $$\alpha = 0.3$$ the scores would be 0.712 against 0.424 and arm 0 would win: this is the whole meaning of $$\alpha$$ in two numbers.
+
+**What an update does to the bonus.** Suppose instead arm 0 had been played on $$x'$$ and paid 0.5. Then $$A_0$$ becomes $$\begin{pmatrix} 3 & 3 \\ 3 & 6 \end{pmatrix}$$ and $$b_0 = (1.5, 2.5)^\top$$. Recomputing, $$\hat{\theta}_0 = (0.167, 0.333)^\top$$ exactly as before, because the new observation was perfectly consistent with the current fit ($$0.167 + 0.333 = 0.5$$). But the bonus at $$x'$$ drops from 0.707 to 0.577. Confirming evidence does not move the weights; it still shrinks the uncertainty. That is why LinUCB keeps exploring an arm less and less even when every observation agrees with it.
+
+### 2.8 The code
 
 ```python
 import numpy as np
@@ -167,7 +200,7 @@ class LinUCB:
 
 Two things the snippet leaves out on purpose, both of which matter in production: random tie-breaking in `select`, and doing the sums in float64 even if the contexts are stored in float32 (the sums grow large and float32 loses precision after a few hundred thousand updates).
 
-### 2.8 Hybrid LinUCB: sharing weights across arms
+### 2.9 Hybrid LinUCB: sharing weights across arms
 
 The disjoint model treats "raise by 0.50" and "raise by 0.60" as unrelated. Nothing learned about one transfers to the other, so each new arm starts from zero. **Hybrid LinUCB** (same paper) adds a second feature vector $$z_{t,a}$$ that depends on both the context and the arm, with weights $$\beta^*$$ **shared** by all arms:
 
@@ -216,6 +249,23 @@ class LinTS:
 - `self.A`, `self.b` and `update` are **identical** to LinUCB. The two algorithms share their state. You can switch from one to the other in production without losing a single observation, which is a strong argument for logging $$(x, a, r)$$ rather than model weights.
 - `self.rng.multivariate_normal(theta_hat[k], self.v**2 * A_inv[k])` is the posterior draw. The covariance $$A_a^{-1}$$ is the same matrix that gives LinUCB its bonus; LinUCB takes its worst case in the direction of $$x$$, LinTS samples from it.
 - `np.argmax(theta @ x)` is greedy on the **sampled** weights, not the mean. That is all the exploration there is.
+
+
+**Step by step.**
+
+- *Initialise*: $$A_a = \lambda I_d$$, $$b_a = 0$$ for every arm (identical to LinUCB).
+- *Each round*: for each arm compute $$\hat{\theta}_a = A_a^{-1} b_a$$, draw $$\tilde{\theta}_a \sim \mathcal{N}(\hat{\theta}_a, v^2 A_a^{-1})$$, score $$x^\top \tilde{\theta}_a$$. Play the arm with the highest score.
+- *Update* (only the arm played): $$A_a \leftarrow A_a + x x^\top$$, $$b_a \leftarrow b_a + r \, x$$. Same as LinUCB.
+
+**A small example.** Take the state at the end of the LinUCB example: arm 0 has $$\hat{\theta}_0 = (0.167, 0.333)^\top$$ with $$A_0 = \begin{pmatrix} 3 & 3 \\ 3 & 6 \end{pmatrix}$$, arm 1 is untouched with $$\hat{\theta}_1 = 0$$ and $$A_1 = I$$. Context $$x' = (1, 1)^\top$$, $$v = 0.5$$. Three independent rounds of sampling:
+
+| Draw | $$\tilde{\theta}_0$$ | Score 0 | $$\tilde{\theta}_1$$ | Score 1 | Play |
+|---|---|---|---|---|---|
+| 1 | (0.104, 0.344) | 0.448 | (0.320, 0.052) | 0.373 | arm 0 |
+| 2 | (0.413, 0.257) | 0.670 | (0.652, 0.474) | 1.126 | arm 1 |
+| 3 | (0.328, -0.032) | 0.296 | (-0.312, 0.021) | -0.291 | arm 0 |
+
+Arm 0's samples stay within about 0.2 of its mean score of 0.5, because two observations have already narrowed $$A_0^{-1}$$. Arm 1's samples swing from $$-0.29$$ to $$1.13$$ around a mean of 0, because its posterior is still the prior. Where LinUCB added a fixed bonus of 1.414 to arm 1 and chose it every time, LinTS chooses arm 1 only when its draw happens to be high, here one round in three. Both algorithms express the same uncertainty; LinUCB acts on its upper edge, LinTS acts on a random point inside it.
 
 **Knob.** $$v$$ scales the posterior; $$v = 1$$ assumes unit reward noise. Agrawal and Goyal's analysis sets $$v$$ proportional to $$\sqrt{d \ln(T/\delta)}$$, which is far too wide in practice. The right value is close to the standard deviation of your reward noise. On the benchmark below, reward noise is 0.1:
 
