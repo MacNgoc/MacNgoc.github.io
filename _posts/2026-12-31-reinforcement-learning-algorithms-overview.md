@@ -331,7 +331,99 @@ The most visible use of RL today is fine-tuning language models from human prefe
 
 **Use when** you want a model to optimise an objective that is easy to judge but hard to specify as a loss: helpfulness, format compliance, correctness of a final answer.
 
-## 7. Choosing an algorithm: a decision guide
+## 7. Who uses RL in production, and with what
+
+RL has a reputation for living in papers and game demos. It does ship, though, and the cases below are all public, either through a paper, an engineering blog or a product announcement. Two things stand out when you line them up. First, the deployed algorithms are a small subset of the zoo: PPO, DQN variants, off-policy policy gradients for recommenders, and model-based planning where a simulator exists. Second, the quiet workhorse of industrial RL is the **contextual bandit**, the one-step special case of RL that most companies run before anything with a horizon.
+
+### Large language models
+
+| Company | Application | Algorithm |
+|---|---|---|
+| OpenAI | InstructGPT, ChatGPT alignment | RLHF with PPO against a learned reward model, KL penalty to the base model |
+| Anthropic | Claude | RLHF plus RL from AI feedback (Constitutional AI), PPO-family policy optimisation |
+| Meta | Llama 3 instruction tuning | Rejection sampling plus DPO, no online RL loop |
+| DeepSeek | DeepSeek-R1 reasoning | GRPO with verifiable rewards (answer matching, unit tests) |
+| Google DeepMind | Gemini | RLHF, details not fully public |
+
+This is the largest-scale use of RL in history by compute, and it pushed the field toward critic-free methods (DPO, GRPO) because a value network the size of the policy is expensive.
+
+### Recommendation, search and advertising
+
+| Company | Application | Algorithm |
+|---|---|---|
+| YouTube (Google) | Video recommendations | REINFORCE with top-K off-policy correction, trained on logged data (Chen et al. 2019) |
+| YouTube (Google) | Slate recommendation | SlateQ, a DQN variant that decomposes the slate Q value into per-item values |
+| Alibaba | Taobao search ranking | Deterministic policy gradient (DDPG-style) over ranking weights, trained partly in a learned simulator of users |
+| Alibaba | Display advertising bidding | DQN-based bidding under budget constraints |
+| JD.com | Product recommendations | DQN-style agents using positive and negative feedback (DEERS) |
+| Netflix | Artwork personalisation | Contextual bandits (Thompson sampling, epsilon-greedy), evaluated with off-policy replay |
+| Spotify | Home page recommendations | Contextual bandits (the BaRT system) |
+| Microsoft | Azure Personalizer, MSN headlines | Contextual bandits with Vowpal Wabbit, inverse propensity scoring for offline evaluation |
+| Meta | Notification sending, video bitrate | The Horizon / ReAgent platform with discrete-action DQN variants, trained offline on logged data |
+
+The pattern here is almost always **off-policy learning from logs**, because you cannot let an exploratory policy loose on hundreds of millions of users. Bandits dominate because the horizon is short and the counterfactual evaluation theory is mature.
+
+### Logistics and marketplaces
+
+| Company | Application | Algorithm |
+|---|---|---|
+| DiDi Chuxing | Order dispatching and driver repositioning | Spatio-temporal value functions learned with TD updates, combined with a matching solver (KDD 2018, deployed across Chinese cities) |
+| Amazon | Inventory and buying decisions | Deep policy learned by backpropagating through a differentiable supply chain simulator, benchmarked against PPO-style baselines |
+| Instacart, Uber, Lyft | Dispatch, pricing, ETA incentives | Mostly bandits and value-based dispatch heuristics, with full RL in pilots |
+
+### Robotics and physical systems
+
+| Company | Application | Algorithm |
+|---|---|---|
+| Boston Dynamics | Spot locomotion, Atlas behaviours | PPO trained in simulation with domain randomisation, transferred to hardware |
+| ANYbotics | ANYmal quadruped locomotion | PPO sim-to-real (originating in ETH Zurich's work), running on commercial inspection robots |
+| Agility Robotics, Unitree, Figure | Bipedal and quadruped walking | PPO sim-to-real, the de facto standard for legged locomotion |
+| OpenAI (Dactyl, 2019) | In-hand cube manipulation | PPO with massive domain randomisation; a research system but the template for later work |
+| Covariant | Warehouse picking | Deep imitation learning combined with RL fine-tuning on a foundation model for robotics |
+| Wayve | Autonomous driving | Started with DDPG learning to lane-follow on a real car in a day, now end-to-end models with RL components |
+| Google DeepMind | Data centre cooling | Model-based control with learned dynamics and safety constraints, reported 30 to 40 percent cooling energy savings |
+| Google (Loon) | Stratospheric balloon navigation | Distributional RL (QR-DQN) deployed in the balloon fleet (Nature 2020) |
+| Siemens | Gas turbine combustion control | Model-based RL with recurrent dynamics models, reported in commercial turbines |
+| DeepMind and EPFL | Tokamak plasma shape control | MPO, an off-policy actor-critic, controlling a real fusion reactor (Nature 2022) |
+
+Robotics has converged hard on **PPO plus simulation**. The algorithm is less important than the simulator quality and the domain randomisation recipe.
+
+### Chip design, compilers and infrastructure
+
+| Company | Application | Algorithm |
+|---|---|---|
+| Google | AlphaChip, TPU floorplanning | Policy gradient (PPO) with a graph neural network policy, used in several TPU generations |
+| NVIDIA | PrefixRL, arithmetic circuit design | Q-learning variant; NVIDIA reported thousands of AI-designed circuits in the Hopper GPU |
+| Google DeepMind | AlphaDev, faster sorting routines | AlphaZero-style search, results merged into LLVM libc++ |
+| Google DeepMind | VP9 video compression on YouTube | MuZero for rate control, reported 4 percent bitrate reduction |
+| Google | Device placement and compiler optimisation | Policy gradient methods, several internal deployments |
+
+### Games
+
+| Company | Application | Algorithm |
+|---|---|---|
+| Sony AI | Gran Turismo Sophy, shipped in GT7 | QR-SAC, a distributional variant of Soft Actor-Critic (Nature 2022) |
+| Google DeepMind | AlphaGo, AlphaZero, AlphaStar | MCTS with policy and value networks; AlphaStar used actor-critic with population-based training |
+| OpenAI | OpenAI Five (Dota 2) | PPO at enormous scale, thousands of GPUs for months |
+| Tencent | Honor of Kings AI | PPO variants with dual-clip and action masking |
+| Ubisoft, EA | Game testing and NPC behaviour | PPO and SAC through engine integrations such as Unity ML-Agents |
+
+### Finance
+
+| Company | Application | Algorithm |
+|---|---|---|
+| JPMorgan | LOXM trade execution | Deep RL for order execution, trained on historical and simulated order books |
+| Hedge funds and market makers | Execution, hedging, market making | Mostly undisclosed; published work favours DQN and policy gradient variants with heavy risk constraints |
+
+### What the production record tells you
+
+- **Bandits first.** If your problem can be framed as a one-step decision with immediate feedback, do that. It is where most of the commercial value of "RL" has come from.
+- **Off-policy and offline methods for anything user-facing.** Exploration on live traffic is rarely acceptable, so companies learn from logs and validate with off-policy estimators before any A/B test.
+- **PPO in simulation for anything physical.** The sim-to-real recipe is mature; the algorithm is almost never the bottleneck.
+- **Model-based planning where a simulator or the rules exist.** Chips, compilers, video codecs and games all have one.
+- **RLHF-style methods for objectives you can judge but not write down.** Language models are the obvious case, and the same idea is spreading to code generation and agents.
+
+## 8. Choosing an algorithm: a decision guide
 
 Start from the constraints of your problem, not from the algorithm you find most elegant.
 
@@ -357,7 +449,7 @@ A few rules of thumb that hold across the board:
 - **Model-based when samples are precious, model-free when compute is cheap.**
 - **Start with the simplest thing that fits** and only move along the complexity ladder when you have evidence it is needed.
 
-## 8. Practical advice that matters more than the algorithm
+## 9. Practical advice that matters more than the algorithm
 
 The algorithm choice is often worth less than the following.
 
